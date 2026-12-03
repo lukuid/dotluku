@@ -40,7 +40,7 @@ A `.luku` package is a standard ZIP archive but MUST contain the `mimetype` file
 evidence.luku/
 ├── mimetype              # Contains "application/vnd.lukuid.package+zip" (uncompressed)
 ├── manifest.json         # Generic metadata about the archive (version, blocks_hash, etc.)
-├── manifest.sig          # Ed25519 signature of manifest.json's exact raw bytes (see "manifest.sig" below)
+├── manifest.sig          # ML-DSA-65 signature of manifest.json's exact raw bytes (see "manifest.sig" below)
 ├── blocks.jsonl          # NDJSON append-only ledger containing the archive blocks
 ├── seals.json            # Required archive-level self seal and optional offline platform seals
 └── attachments/          # Directory containing referenced files
@@ -98,7 +98,8 @@ The `manifest.json` provides high-level context for the viewer and acts as the *
   "description": "Exported field scans for transit.",
   "blocks_hash": "sha256_hex_hash_of_blocks.jsonl_file",
   "native_continuity_gap_seconds": 3600,
-  "exporter_public_key": "base64_raw_32_byte_ed25519_exporter_public_key"
+  "exporter_alg": "ML-DSA-65",
+  "exporter_public_key": "base64_raw_1952_byte_ml_dsa_65_exporter_public_key"
 }
 ```
 
@@ -106,16 +107,16 @@ The `manifest.json` provides high-level context for the viewer and acts as the *
 
 **Seal adoption rule:** `seals.json` was introduced as a mandatory conformance requirement within protocol `1.0.0`. Implementations predating this requirement may parse otherwise-valid historical `1.0.0` archives without seals, but current strict conformance requires `seals.json` and at least one valid self seal. A viewer MUST identify a historical archive without seals as nonconformant under the current verification profile; it MUST NOT silently report full verification success.
 
-**`manifest.sig`:** The exporter generates `manifest.sig` by producing a detached Ed25519 signature over the exact raw UTF-8 bytes of `manifest.json`, then encoding that raw 64-byte signature as standard Base64 text (no line breaks, no whitespace) — that Base64 text is the entire content of the `manifest.sig` file. Because `manifest.json` contains the exact SHA-256 `blocks_hash` of the ledger, this one signature secures both the metadata (preventing version downgrade attacks) and the entire evidence ledger.
+**`manifest.sig`:** The exporter generates `manifest.sig` by producing a detached ML-DSA-65 signature (see "Signature Algorithm Profile") over the exact raw UTF-8 bytes of `manifest.json`, then encoding that raw 3309-byte signature as standard Base64 text (no line breaks, no whitespace) — that Base64 text is the entire content of the `manifest.sig` file. Because `manifest.json` contains the exact SHA-256 `blocks_hash` of the ledger, this one signature secures both the metadata (preventing version downgrade attacks) and the entire evidence ledger.
 
-The Ed25519 keypair used to produce `manifest.sig` is an **exporter-controlled signing key**, independent of any device/DAC/heartbeat identity. It is self-certifying in the same sense as the mandatory ML-DSA-65 self seal (see "Archive seals (`seals.json`)"): it proves only that the holder of the corresponding private key produced this exact `manifest.json`/`manifest.sig` pair, and makes no trusted identity claim by itself.
+The ML-DSA-65 keypair used to produce `manifest.sig` is an **exporter-controlled signing key**, independent of any device/DAC/heartbeat identity. It is self-certifying in the same sense as the mandatory ML-DSA-65 self seal (see "Archive seals (`seals.json`)"): it proves only that the holder of the corresponding private key produced this exact `manifest.json`/`manifest.sig` pair, and makes no trusted identity claim by itself.
 
-`manifest.json` MAY carry the corresponding public key as `exporter_public_key` — standard Base64 encoding of the raw 32-byte Ed25519 public key. An exporter SHOULD publish `exporter_public_key` so that any third party can independently verify `manifest.sig` with no external trust material at all. `manifest.sig` itself MUST always be present and non-empty — this is a structural archive-completeness requirement, independent of whether `exporter_public_key` is published. A verifier's behavior differs based on whether the key is available:
+`manifest.json` MAY carry the corresponding public key as `exporter_public_key` — standard Base64 encoding of the raw 1952-byte ML-DSA-65 public key, together with `exporter_alg: "ML-DSA-65"`. A verifier MUST reject an `exporter_alg` other than `ML-DSA-65` and an `exporter_public_key` that is not exactly 1952 bytes. An exporter SHOULD publish `exporter_public_key` so that any third party can independently verify `manifest.sig` with no external trust material at all. `manifest.sig` itself MUST always be present and non-empty — this is a structural archive-completeness requirement, independent of whether `exporter_public_key` is published. A verifier's behavior differs based on whether the key is available:
 
-*   If `manifest.json.exporter_public_key` is present, a verifier MUST verify `manifest.sig` against it (Ed25519, over the exact raw bytes of `manifest.json`) and treat a mismatch as a hard archive integrity failure.
+*   If `manifest.json.exporter_public_key` is present, a verifier MUST verify `manifest.sig` against it (ML-DSA-65, over the exact raw bytes of `manifest.json`) and treat a mismatch as a hard archive integrity failure.
 *   If `manifest.json.exporter_public_key` is absent, a verifier cannot cryptographically check `manifest.sig` at all. This MUST be reported as a distinct **warning** ("manifest signature present but not independently checkable offline — no `exporter_public_key` published"), not as a silent pass and not as a hard failure; the presence of the (unverifiable) `manifest.sig` file is still required for structural conformance.
 
-`manifest.sig` and the mandatory self seal are deliberately distinct, complementary mechanisms, not duplicates to be merged: `manifest.sig` is the original classical (Ed25519) commitment, optionally self-describing via `exporter_public_key` in `manifest.json`; the self seal is the mandatory, always-self-describing, post-quantum (ML-DSA-65) commitment in `seals.json`, present unconditionally. The archive's baseline, unconditionally-independently-checkable integrity guarantee rests on the mandatory self seal. `manifest.sig` is an additional classical-crypto commitment that is independently checkable whenever the exporter published `exporter_public_key`, and otherwise still required to be present, but reported as unverifiable rather than verified.
+`manifest.sig` and the mandatory self seal are deliberately distinct, complementary mechanisms, not duplicates to be merged: `manifest.sig` is the exporter's own ML-DSA-65 commitment, optionally self-describing via `exporter_public_key` in `manifest.json`; the self seal is the mandatory, always-self-describing ML-DSA-65 commitment in `seals.json`, present unconditionally. The archive's baseline, unconditionally-independently-checkable integrity guarantee rests on the mandatory self seal. `manifest.sig` is an additional commitment that is independently checkable whenever the exporter published `exporter_public_key`, and otherwise still required to be present, but reported as unverifiable rather than verified.
 
 **`native_continuity_gap_seconds`**: An optional field that defines the maximum permitted gap between consecutive `environment` records from the same device. If this gap is exceeded, the verifier MAY (if requested via `require_continuity`) mark the verification as failed. This value is used by readers and SDKs to enforce forensic continuity policies without needing to hardcode thresholds for every product. It is primarily applied to `environment` telemetry to ensure no significant gaps in monitoring occurred.
 
@@ -142,10 +143,7 @@ A conforming record envelope MUST include:
 *   the `device` block (`vendor`, `device_id`, `public_key`)
 *   the DAC trust material required for device attestation (`attestation_dac_der`, relevant intermediates, and `attestation_root_fingerprint`)
 *   the heartbeat trust material required for trusted-time verification (`heartbeat_slac_der`, relevant heartbeat intermediates, and `heartbeat_root_fingerprint`)
-*   the detached attestation signatures generated when the record is created and embedded into that record (`dac_signature` and, when distinct, `heartbeat_signature`).
-*   `dac_signature` MUST sign the detached payload `attestation:{device_id}:{public_key}:{ctr}:{vendor}:{id}`
-*   `heartbeat_signature` MUST sign the detached payload `heartbeat:{device_id}:{last_sync_utc}:{ctr}:{id}`
-*   when `heartbeat_signature` is present, the envelope MUST also carry the trusted heartbeat timestamp in `identity.last_sync_utc` so the verifier can reconstruct the signed heartbeat payload
+*   the record's `identity` binding values (`identity.dac_serial`, `identity.slac_serial`, `identity.last_sync_utc`), which the record's own `canonical_string` binds through its Identity Binding Suffix (see "Signature Algorithm Profile"). Records carry no separate detached `dac_signature` or `heartbeat_signature`; the single record signature covers the DAC and heartbeat identity it was produced under.
 *   exactly one forensic record payload, including the record's top-level native signature material (`type`, `signature`, `previous_signature`, and `canonical_string`) plus any record-local `identity` or `external_identity` fields required by that record type
 
 This projection allows SDKs or ingest pipelines to verify a single device-originated record or envelope in realtime before a full `.luku` archive is assembled. Envelope verification proves the cryptographic validity and trust state of that one record, but it does **not** by itself prove archive-level ordering, append-only block continuity, or complete ledger history.
@@ -262,10 +260,22 @@ Archive seals in `seals.json` sign only the archive-level manifest commitment (s
 
 To ensure "Rock Solid" forensic integrity, every record includes:
 
-1.  **Cryptographic Agility (`alg`)**: Every signature block explicitly declares its algorithm (e.g., `ED25519`, `ML-DSA-65`).
+1.  **Cryptographic Agility (`alg`)**: Every signature block explicitly declares its algorithm. The only algorithm defined by this version is `ML-DSA-65` (see "Signature Algorithm Profile"); a verifier MUST reject any other value.
 2.  **Monotonic Counter (`ctr`)**: The hardware-locked counter prevents replay. Gaps are expected as the counter increments for various internal events.
-3.  **Genesis Anchoring (`genesis_hash`)**: The first record in a chain is anchored to the device's identity key. The Genesis Record's `previous_signature` is the standard, padded base64 (RFC 4648) of the 32-byte SHA-256 digest of the device's raw 32-byte Ed25519 public key (the `public_key` of the record), in place of a 64-byte predecessor signature; when the record carries `genesis_hash`, it MUST be that same string. The anchor deliberately does not depend on the Device Attestation Certificate (DAC), which can be reissued for the same key without restarting the chain. A native record whose `previous_signature` is the canonical base64 of exactly 32 bytes is a Genesis Record, whatever its `ctr` (devices consume counter values for enrolment and heartbeat requests before their first record).
-4.  **Previous Signature Link**: Native device records (`scan`, `environment`, `biometric`) embed the signature of the chronologically preceding device record. Auxiliary attested records (`attachment`, `location`, `custody`) MAY carry a linked parent signature for context, but they MUST NOT advance the device continuity state or the device counter. External verification records (`verification`) MAY likewise carry a linked `parent_signature` for context, but they MUST NOT advance the device continuity state, MUST NOT consume the device counter, and MUST NOT alter any native record's `previous_signature`; unlike auxiliary attested records, they are not required to carry a device-produced signature at all (see "External Verification (`verification`)").
+3.  **Genesis Anchoring (`genesis_hash`)**: The first record in a chain is anchored to the device's identity key. The Genesis Record's `previous_signature` is the standard, padded base64 (RFC 4648) of the 32-byte SHA-256 digest of the device's raw 1952-byte ML-DSA-65 public key (the `public_key` of the record); when the record carries `genesis_hash`, it MUST be that same string. The anchor deliberately does not depend on the Device Attestation Certificate (DAC), which can be reissued for the same key without restarting the chain. A native record whose `previous_signature` equals the base64 SHA-256 of its own `public_key` is a Genesis Record, whatever its `ctr` (devices consume counter values for enrolment and heartbeat requests before their first record). Every link value, genesis or not, is the base64 of exactly 32 bytes, so a verifier MUST identify a Genesis Record by this equality, never by length.
+4.  **Previous Signature Link**: Native device records (`scan`, `environment`, `biometric`) embed the Signature Digest Link (base64 SHA-256 of the raw signature bytes, see "Signature Algorithm Profile") of the chronologically preceding device record. Auxiliary attested records (`attachment`, `location`, `custody`) MAY carry a linked parent signature for context, but they MUST NOT advance the device continuity state or the device counter. External verification records (`verification`) MAY likewise carry a linked `parent_signature` for context, but they MUST NOT advance the device continuity state, MUST NOT consume the device counter, and MUST NOT alter any native record's `previous_signature`; unlike auxiliary attested records, they are not required to carry a device-produced signature at all (see "External Verification (`verification`)").
+
+### Signature Algorithm Profile (ML-DSA-65)
+
+Every signature and certificate in the LukuID trust model uses **ML-DSA-65** (NIST FIPS 204), in its pure form with an empty context string. There is no classical (Ed25519, ECDSA) signature anywhere in a conformant record, envelope, archive or trust chain, and verifiers MUST NOT accept one.
+
+*   **Keys and signatures**: A public key is the raw 1952-byte ML-DSA-65 encoding; a signature is the raw 3309-byte encoding. Wherever a key or signature appears as a string (`public_key`, `signature`, `exporter_public_key`, `manifest.sig`, seal fields), it is standard padded base64 (RFC 4648) without whitespace. A verifier MUST reject a key or signature of any other length. Every record's `alg` MUST be `ML-DSA-65`.
+*   **Certificates**: Every certificate in the DAC and heartbeat chains (intermediate, functional authority, DAC and SLAC) carries an ML-DSA-65 `SubjectPublicKeyInfo` and an ML-DSA-65 signature, both identified by OID `2.16.840.1.101.3.4.3.18` with absent parameters (RFC 9881). A verifier MUST reject a chain that contains any other key or signature algorithm.
+*   **Device identity**: The DAC and SLAC leaf public keys MUST equal the record's `public_key`. `device_id` remains the uppercase hex of the first 4 bytes of the raw public key.
+*   **Signature Digest Link**: A field that links to another record's signature (`previous_signature` on native records, `parent_signature` on auxiliary and `verification` records) carries the standard padded base64 of `SHA-256(raw signature bytes of the referenced record)` — always exactly 32 bytes — not the 3309-byte signature itself. A verifier MUST compare a link to the SHA-256 of the referenced record's decoded `signature`, never to the base64 text.
+*   **Identity Binding Suffix**: Every device-signed record (`scan`, `environment`, `biometric`, `attachment`, `location`, `custody`) appends three components to the end of its canonical string, after the type's structural suffix: `:{identity.dac_serial}:{identity.slac_serial}:{identity.last_sync_utc}`. `dac_serial` and `slac_serial` are the lowercase hex of the content octets of the certificate's DER `serialNumber` INTEGER (including any leading `00` octet); `last_sync_utc` is the trusted heartbeat time in decimal Unix seconds. An absent value is an empty component. Because the record signature covers this suffix, it replaces the former detached `dac_signature` and `heartbeat_signature`: producers MUST NOT emit those fields, and a verifier MUST verify the DAC and SLAC chains, require each leaf public key to equal the record's `public_key`, and require each leaf serial to equal the bound `identity` serial.
+*   **Other device and authority signatures**: Device request/response signatures (device info, heartbeat request, telemetry, upload, update status) and authority signatures (attestation, heartbeat, admin configuration, OTA, heartbeat response, telemetry receipt, revocation list) are ML-DSA-65 over the exact UTF-8 bytes of their documented canonical payloads.
+*   **Out of scope**: Transport protocols (TLS, Bluetooth pairing) and platform hardware seals (the optional Android `platform` seal, ES256) are not evidence signatures and keep their own algorithms; they MUST NOT be used as a substitute for any signature this profile requires.
 
 ## Trusted Time Requirement
 
@@ -342,10 +352,10 @@ Profile-specific fields, alphabetical: `protocol, scan_version, tag_id, temperat
       "type": "scan",
       "id": "LUKUID-1770823456-4501-981098109810981",
       "version": "1.0.0",
-      "alg": "ED25519",
+      "alg": "ML-DSA-65",
       "signature": "base64_payload_signature",
       "previous_signature": "sha256_of_device_public_key",
-      "canonical_string": "LUK-1005-EU:base64_device_public_key:scan:LUKUID-1770823456-4501-981098109810981:4501:1770823456:120000000:animal:marketplace_challenge_token_xyz:AR-1.5.0:FDX-B:1.0.0:981098109810981:38.50:38.50,45.00,-65.00,12.00,5.00,120.00,2.00,3300.00,10.00,11.00,1.00,2000.00,50.00,1.20,1.00,5.00,-2.00,0.00:sha256_of_device_public_key",
+      "canonical_string": "LUK-1005-EU:base64_device_public_key:scan:LUKUID-1770823456-4501-981098109810981:4501:1770823456:120000000:animal:marketplace_challenge_token_xyz:AR-1.5.0:FDX-B:1.0.0:981098109810981:38.50:38.50,45.00,-65.00,12.00,5.00,120.00,2.00,3300.00,10.00,11.00,1.00,2000.00,50.00,1.20,1.00,5.00,-2.00,0.00:sha256_of_device_public_key:device_attestation_serial:scan_level_attestation_serial:1770800000",
       "payload": {
         "ctr": 4501,
         "timestamp_utc": 1770823456,
@@ -366,9 +376,7 @@ Profile-specific fields, alphabetical: `protocol, scan_version, tag_id, temperat
         "slac_serial": "scan_level_attestation_serial",
         "attestation_root_fingerprint": "sha256_hex_fingerprint",
         "heartbeat_root_fingerprint": "sha256_hex_fingerprint",
-        "last_sync_utc": 1770800000,
-        "dac_signature": "base64_dac_signature",
-        "heartbeat_signature": "base64_heartbeat_signature"
+        "last_sync_utc": 1770800000
       }
     }
   ],
@@ -409,10 +417,10 @@ Profile-specific fields, alphabetical: `asset_id, credential_id, credential_type
       "type": "scan",
       "id": "LUKUID-1770823456-9001-doorlock",
       "version": "1.0.0",
-      "alg": "ED25519",
+      "alg": "ML-DSA-65",
       "signature": "base64_payload_signature",
-      "previous_signature": "base64_previous_record_signature",
-      "canonical_string": "LUK-DOOR-042:base64_device_public_key:scan:LUKUID-1770823456-9001-doorlock:9001:1770823456:88000000:access:door_challenge_token_abc:DL-2.1.0:MAIN-ENTRANCE-02:CRED-55321:mifare_desfire:ISO14443A:granted::base64_previous_record_signature",
+      "previous_signature": "base64_sha256_of_previous_record_signature",
+      "canonical_string": "LUK-DOOR-042:base64_device_public_key:scan:LUKUID-1770823456-9001-doorlock:9001:1770823456:88000000:access:door_challenge_token_abc:DL-2.1.0:MAIN-ENTRANCE-02:CRED-55321:mifare_desfire:ISO14443A:granted::base64_sha256_of_previous_record_signature:device_attestation_serial:scan_level_attestation_serial:1770800000",
       "payload": {
         "ctr": 9001,
         "timestamp_utc": 1770823456,
@@ -433,9 +441,7 @@ Profile-specific fields, alphabetical: `asset_id, credential_id, credential_type
         "slac_serial": "scan_level_attestation_serial",
         "attestation_root_fingerprint": "sha256_hex_fingerprint",
         "heartbeat_root_fingerprint": "sha256_hex_fingerprint",
-        "last_sync_utc": 1770800000,
-        "dac_signature": "base64_dac_signature",
-        "heartbeat_signature": "base64_heartbeat_signature"
+        "last_sync_utc": 1770800000
       }
     }
   ],
@@ -484,10 +490,10 @@ This keeps `scan` a single, extensible native record type instead of requiring a
       "type": "environment",
       "id": "1770823456-4502-env",
       "version": "1.0.0",
-      "alg": "ED25519",
+      "alg": "ML-DSA-65",
       "signature": "base64_payload_signature",
-      "previous_signature": "base64_previous_record_signature",
-      "canonical_string": "GC-2005-EU:base64_device_public_key:environment:1770823456-4502-env:4502:1770823456:3600000000:v1.0.0:0.01:0.02:1.00:85:4.50:12.30:3:271.50:60.169900:24.938400:9:1.25:45.20:350.50:123456:abcd:244:05:LTE:Example Mobile:4g:false:-95:-10.50:-71:18.20:1013.20:false:22.40:false:110:30000:base64_previous_record_signature",
+      "previous_signature": "base64_sha256_of_previous_record_signature",
+      "canonical_string": "GC-2005-EU:base64_device_public_key:environment:1770823456-4502-env:4502:1770823456:3600000000:v1.0.0:0.01:0.02:1.00:85:4.50:12.30:3:271.50:60.169900:24.938400:9:1.25:45.20:350.50:123456:abcd:244:05:LTE:Example Mobile:4g:false:-95:-10.50:-71:18.20:1013.20:false:22.40:false:110:30000:base64_sha256_of_previous_record_signature:...:...:1770800000",
       "payload": {
         "ctr": 4502,
         "timestamp_utc": 1770823456,
@@ -530,9 +536,7 @@ This keeps `scan` a single, extensible native record type instead of requiring a
         "version": 1,
         "dac_serial": "...",
         "slac_serial": "...",
-        "last_sync_utc": 1770800000,
-        "dac_signature": "base64_dac_signature",
-        "heartbeat_signature": "base64_heartbeat_signature"
+        "last_sync_utc": 1770800000
       }
     }
   ],
@@ -585,10 +589,10 @@ The `biometric` record captures a hardware-secured biometric match event. This r
       "type": "biometric",
       "id": "1770823550-4503-bio",
       "version": "1.0.0",
-      "alg": "ED25519",
+      "alg": "ML-DSA-65",
       "signature": "base64_payload_signature",
-      "previous_signature": "base64_previous_record_signature",
-      "canonical_string": "LUK-1005-EU:base64_device_public_key:biometric:1770823550-4503-bio:4503:1770823550:3600001000:GC-1.0.2:liveness_check_passed,minutiae_count_valid:99.80:true:0.10,0.20,0.30,0.40,0.50:fingerprint:sha256_of_template_index:base64_previous_record_signature",
+      "previous_signature": "base64_sha256_of_previous_record_signature",
+      "canonical_string": "LUK-1005-EU:base64_device_public_key:biometric:1770823550-4503-bio:4503:1770823550:3600001000:GC-1.0.2:liveness_check_passed,minutiae_count_valid:99.80:true:0.10,0.20,0.30,0.40,0.50:fingerprint:sha256_of_template_index:base64_sha256_of_previous_record_signature:...:...:1770800000",
       "payload": {
         "ctr": 4503,
         "timestamp_utc": 1770823550,
@@ -605,9 +609,7 @@ The `biometric` record captures a hardware-secured biometric match event. This r
         "version": 1,
         "dac_serial": "...",
         "slac_serial": "...",
-        "last_sync_utc": 1770800000,
-        "dac_signature": "base64_dac_signature",
-        "heartbeat_signature": "base64_heartbeat_signature"
+        "last_sync_utc": 1770800000
       }
     }
   ],
@@ -664,10 +666,10 @@ Attachments are first-class records within the ledger. They MAY link to a parent
       "timestamp_utc": 1770823465,
       "firmware": "v1.0.0",
       "version": "1.0.0",
-      "alg": "ED25519",
+      "alg": "ML-DSA-65",
       "signature": "base64_attachment_signature_by_device",
-      "parent_signature": "base64_linked_parent_signature_or_blank",
-      "canonical_string": "base64_linked_parent_signature_or_blank:LUK-1005-EU:base64_device_public_key:attachment:ATT-999-555:LUKUID-1770823456-4501-981098109810981:1770823465:v1.0.0:sha256_hash_of_pdf:optional_root_for_large_files:application/pdf:EU Veterinary Health Certificate:base64_external_signature",
+      "parent_signature": "base64_sha256_of_linked_parent_signature_or_blank",
+      "canonical_string": "base64_sha256_of_linked_parent_signature_or_blank:LUK-1005-EU:base64_device_public_key:attachment:ATT-999-555:LUKUID-1770823456-4501-981098109810981:1770823465:v1.0.0:sha256_hash_of_pdf:optional_root_for_large_files:application/pdf:EU Veterinary Health Certificate:base64_external_signature:::",
       "title": "EU Veterinary Health Certificate",
       "mime": "application/pdf",
       "checksum": "sha256_hash_of_pdf",
@@ -739,10 +741,10 @@ The `location` record is also produced through the device's `attest` flow. Much 
       "timestamp_utc": 1770823500,
       "firmware": "v1.0.0",
       "version": "1.0.0",
-      "alg": "ED25519",
+      "alg": "ML-DSA-65",
       "signature": "base64_location_signature_by_device",
-      "parent_signature": "base64_linked_parent_signature_or_blank",
-      "canonical_string": "base64_linked_parent_signature_or_blank:LUK-1005-EU:base64_device_public_key:location:LUKUID-1770823456-4501-981098109810981:1770823500:v1.0.0:60.169900:24.938400:base64_external_signature",
+      "parent_signature": "base64_sha256_of_linked_parent_signature_or_blank",
+      "canonical_string": "base64_sha256_of_linked_parent_signature_or_blank:LUK-1005-EU:base64_device_public_key:location:LUKUID-1770823456-4501-981098109810981:1770823500:v1.0.0:60.169900:24.938400:base64_external_signature:::",
       "lat": 60.1699,
       "lng": 24.9384,
       "external_identity": {
@@ -801,10 +803,10 @@ The `custody` record is produced through the device's `attest` flow to capture p
       "timestamp_utc": 1770823650,
       "firmware": "v1.0.0",
       "version": "1.0.0",
-      "alg": "ED25519",
+      "alg": "ML-DSA-65",
       "signature": "base64_custody_signature_by_device",
-      "parent_signature": "base64_linked_parent_signature_or_blank",
-      "canonical_string": "base64_linked_parent_signature_or_blank:LUK-1005-EU:base64_device_public_key:custody:CUST-1770823650-0001:LUKUID-1770823456-4501-981098109810981:1770823650:v1.0.0:shipment-abc-123:handoff:received:base64_external_signature",
+      "parent_signature": "base64_sha256_of_linked_parent_signature_or_blank",
+      "canonical_string": "base64_sha256_of_linked_parent_signature_or_blank:LUK-1005-EU:base64_device_public_key:custody:CUST-1770823650-0001:LUKUID-1770823456-4501-981098109810981:1770823650:v1.0.0:shipment-abc-123:handoff:received:base64_external_signature:::",
       "payload": {
         "event": "handoff",
         "status": "received",
@@ -852,7 +854,7 @@ The `verification` record captures the outcome of an external registry, marketpl
   "version": "1.0.0",
 
   "parent_id": "LUKUID-1770823456-4501-981098109810981",
-  "parent_signature": "base64_linked_parent_signature_or_blank",
+  "parent_signature": "base64_sha256_of_linked_parent_signature_or_blank",
 
   "scheme": "eu.animal.traceability",
   "info": {
@@ -898,12 +900,12 @@ The `verification` record captures the outcome of an external registry, marketpl
 
   "collector_attestation": {
     "device_id": "LUK-1005-EU",
-    "alg": "ED25519",
+    "alg": "ML-DSA-65",
     "signature": "base64_collector_signature",
     "attested_at_utc": 1917400001
   },
 
-  "alg": "ED25519",
+  "alg": "ML-DSA-65",
   "signature": "base64_collector_signature"
 }
 ```
@@ -998,7 +1000,7 @@ If the provider artifact already carries its own signature and certificate/crede
 {
   "collector_attestation": {
     "device_id": "LUK-1005-EU",
-    "alg": "ED25519",
+    "alg": "ML-DSA-65",
     "signature": "base64_collector_signature",
     "attested_at_utc": 1917400001
   }
@@ -1093,7 +1095,7 @@ Before checking cryptographic signatures, the viewer MUST ensure the file itself
 
 ### 2. Global Archive Ledger Integrity Check
 *   Hash the `blocks.jsonl` file (SHA-256) and verify it matches the `blocks_hash` in `manifest.json`.
-*   If `manifest.json.exporter_public_key` is present, verify `manifest.sig` (Ed25519) against it over the exact raw bytes of `manifest.json`, and treat a mismatch as a hard failure. If `exporter_public_key` is absent, report `manifest.sig` as present-but-unverifiable (a warning, not a failure) rather than silently treating it as passed — see "`manifest.sig`" above.
+*   If `manifest.json.exporter_public_key` is present, verify `manifest.sig` (ML-DSA-65) against it over the exact raw bytes of `manifest.json`, and treat a mismatch as a hard failure. If `exporter_public_key` is absent, report `manifest.sig` as present-but-unverifiable (a warning, not a failure) rather than silently treating it as passed — see "`manifest.sig`" above.
 *   Verify the sequence of blocks in `blocks.jsonl`. For each block $N$, ensure `previous_block_hash` matches the `block_hash` of block $N-1$.
 *   Recompute `batch_hash` for each block from the ordered `batch` record batch binding values using the Batch Digest Rule, and reject the block if the stored `batch_hash` differs.
 *   Recompute the canonical block string in the required field order (`block_id:timestamp_utc:previous_block_hash:device_id:public_key:attestation_root_fingerprint:heartbeat_root_fingerprint:batch_hash`) using the standard canonical serialization rules.
@@ -1140,13 +1142,13 @@ If these checks fail, the verifier MUST mark the record as invalid or high-risk 
 
 *   **Chain Walk (Record Continuity)**: Verifiers must evaluate native device records (`scan`, `environment`, `biometric`) in strict chronological order for each device:
     *   **For the very first record encountered for a device in the archive:**
-        *   If the record is the **Genesis Record** for the device (its `previous_signature` is the canonical base64 of exactly 32 bytes; see Genesis Anchoring), verify that `previous_signature` equals the base64 SHA-256 of the record's raw Ed25519 `public_key`, and equals `genesis_hash` when present. A Genesis Record without a valid 32-byte public key MUST fail this check.
+        *   If the record is the **Genesis Record** for the device (its `previous_signature` equals the base64 SHA-256 of its raw ML-DSA-65 `public_key`; see Genesis Anchoring), verify that `previous_signature` also equals `genesis_hash` when present. A record whose `public_key` is not a valid 1952-byte key MUST fail this check.
         *   Otherwise (if the archive contains only a slice of history), the `previous_signature` is a **Floating Anchor**; it cannot be verified against a peer record in this archive, but it MUST be preserved for forensic continuity across external evidence packages.
     *   **For all subsequent native records for that device in the archive:**
-        *   Verify that `previous_signature` exactly matches the `signature` of the native record immediately preceding it **within the archive**.
+        *   Verify that `previous_signature` equals the base64 SHA-256 of the decoded `signature` of the native record immediately preceding it **within the archive** (Signature Digest Link).
 *   **Counter Audit**: Ensure `ctr` values are strictly increasing for native records originating from the same device. For the first record in a slice, the counter provides the starting point for auditing the subsequent sequence.
 *   **Monotonic Clock Check**: Verify that for any given `device_id`, as the native-record `ctr` strictly increases, the `timestamp_utc` MUST also strictly increase or remain equal. Any "backwards" time travel across native records for the same device indicates RTC tampering and MUST trigger a high-severity alert.
-*   **Genesis Check**: Ensure the Genesis Record's `previous_signature` (and `genesis_hash`, when present) is the base64 SHA-256 of the device's raw Ed25519 public key.
+*   **Genesis Check**: Ensure the Genesis Record's `previous_signature` (and `genesis_hash`, when present) is the base64 SHA-256 of the device's raw ML-DSA-65 public key.
 *   **Auxiliary Attestation Rule**: `attachment`, `location`, and `custody` records are device-signed attestations and MUST NOT be treated as continuity-advancing records for counter or chain-state purposes.
 *   **External Verification Rule**: `verification` records represent externally-sourced registry, marketplace, authority, customs, or compliance evidence. They MUST NOT be treated as continuity-advancing records for counter or chain-state purposes and MUST NOT mutate `previous_signature` on any native record. Unlike `attachment`, `location`, and `custody`, a `verification` record is not required to be device-signed; its integrity instead derives from the content-addressed `response` attachment checksum, the archive block/ledger hash chain, and the optional `collector_attestation` and `external_identity` material described under "External Verification (`verification`)".
 
@@ -1211,7 +1213,7 @@ Because `manifest.sig` seals the `blocks_hash` and `seals.json` seals the manife
 | Origin | A device-originated record (native or device-attested auxiliary) was signed by the device identity referenced in the evidence chain. An external verification record's origin instead traces to the preserved provider response (`response.checksum`), its optional `external_identity`, and its optional `collector_attestation` — it is not inherently signed by any device. |
 | Integrity | A device-originated record's signed payload has not been altered since it was signed. A `verification` record without its own signature (no `collector_attestation`) instead derives integrity from its `response.checksum` commitment and the enclosing block/ledger hash chain. |
 | Continuity | Native device records (scan, environment, biometric) fit into the signed history of that device through `previous_signature`, `ctr`, and block linkage checks. Auxiliary attested records (attachment, location, custody) and external verification records (`verification`) may be linked to parent evidence via `parent_id`/`parent_signature` but do not advance native device continuity state. |
-| Archive Integrity | The exported evidence package has not been modified after creation if `blocks_hash`, the mandatory ML-DSA-65 self seal over the manifest commitment, and ZIP structure all verify — this baseline guarantee is unconditional and requires no external key material. `manifest.sig` provides an additional classical (Ed25519) archive signature, independently checkable only when the exporter published `manifest.json.exporter_public_key`; when that key is absent, `manifest.sig`'s presence is still required but its cryptographic validity cannot be independently confirmed and MUST be reported as such, not as passed. |
+| Archive Integrity | The exported evidence package has not been modified after creation if `blocks_hash`, the mandatory ML-DSA-65 self seal over the manifest commitment, and ZIP structure all verify — this baseline guarantee is unconditional and requires no external key material. `manifest.sig` provides an additional ML-DSA-65 exporter archive signature, independently checkable only when the exporter published `manifest.json.exporter_public_key`; when that key is absent, `manifest.sig`'s presence is still required but its cryptographic validity cannot be independently confirmed and MUST be reported as such, not as passed. |
 | Device Trust Context | The record can be evaluated against the declared attestation roots, certificate chains, and trust state. |
 | Attachment Binding | Attached files or endorsements are cryptographically linked to the parent record through signed checksums and identifiers. |
 | Location Binding | A location record is cryptographically tied to the parent record and signed payload when present. |

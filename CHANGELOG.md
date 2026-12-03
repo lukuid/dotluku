@@ -1,6 +1,9 @@
 # Changelog
 
 ## 1.1.0
+- Post-quantum signature profile (hard cut): every record, envelope, archive and trust-chain signature is ML-DSA-65 (FIPS 204, pure, empty context) with raw 1952-byte keys and 3309-byte signatures; Ed25519 and ECDSA are no longer accepted anywhere in the trust model (transport protocols and the optional Android platform seal are out of scope). Certificates use the ML-DSA-65 OID for keys and signatures (RFC 9881). `manifest.sig` and `exporter_public_key` are ML-DSA-65 with `exporter_alg: "ML-DSA-65"`
+- Signature Digest Link: `previous_signature` and `parent_signature` carry the base64 SHA-256 of the referenced record's raw signature instead of the signature itself; the Genesis Record is identified by `previous_signature` equalling the base64 SHA-256 of its own public key, not by length
+- Identity Binding Suffix: every device-signed canonical string ends with `:{dac_serial}:{slac_serial}:{last_sync_utc}`, so the one record signature covers the DAC and heartbeat identity; the detached `dac_signature` and `heartbeat_signature` fields are removed
 - Added the `verification` record type: a non-chain-advancing external verification record for external registry, marketplace, authority, customs, and compliance checks against existing evidence
 - Defined explicit record classification: native chain-advancing records (`scan`, `environment`, `biometric`), device-attested auxiliary records (`attachment`, `location`, `custody`), and external verification records (`verification`)
 - Defined the response-preservation rule: hashing the exact original provider response bytes (`response.checksum`) is mandatory, while disclosing those bytes as a content-addressed attachment (and any parsed `response.data`) inside a given archive is an optional, privacy-preserving choice, with explicit `disclosed` / `undisclosed` / `disclosed_mismatch` response-disclosure states
